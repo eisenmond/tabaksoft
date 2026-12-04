@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { RegistryPacer } from "./registry-pacer.js";
+import { RegistryPacer, REGISTRY_INTERVAL_MS } from "./registry-pacer.js";
 import { checkAvailability, parseDomain } from "./ch-availability.js";
 
 const CURRENT = "current";
-const INTERVAL_MS = 1000;
 const LEASE_MS = 30000;
 const IDLE_POLL_MS = 15000;
 const emptyCounts = { processed: 0, available: 0, unavailable: 0, unknown: 0 };
@@ -92,15 +91,19 @@ export class KeywordScan {
     const target = parseDomain(domains[job.processed]);
     let observation = job.observation;
     if (!observation) {
+      let checkedAt = now;
       try {
-        const available = await this.pacer.attempt(target.ascii, this.check);
-        observation = { outcome: available === true ? "available" : available === false ? "unavailable" : "unknown", checkedAt: now };
+        const available = await this.pacer.attempt(target.ascii, (ascii, startedAt) => {
+          checkedAt = startedAt;
+          return this.check(ascii);
+        });
+        observation = { outcome: available === true ? "available" : available === false ? "unavailable" : "unknown", checkedAt };
       } catch (error) {
         const busy = error.code === "REGISTRY_SLOT_BUSY";
         const attempts = busy ? job.attempts : job.attempts + 1;
         if (error.retryAt || (error.code !== "DOMAIN_CHECK_INVALID" && attempts < 3)) {
           const finished = this.now();
-          const delay = error.retryAt ? Math.max(100, error.retryAt - finished) : 10000 * 2 ** (attempts - 1);
+          const delay = error.retryAt ? Math.max(1, error.retryAt - finished) : 10000 * 2 ** (attempts - 1);
           const message = busy && delay < 3000 ? "" : error.code === "DOMAIN_CHECK_LIMIT" || busy
             ? "The registry is busy. This scan will retry automatically." : "The registry check failed. This scan will retry automatically.";
           await this.jobs.updateOne(guard, { $set: {
@@ -108,26 +111,27 @@ export class KeywordScan {
           }, $unset: { lease: "" } });
           return delay;
         }
-        observation = { outcome: "unknown", checkedAt: now };
+        observation = { outcome: "unknown", checkedAt };
       }
       // Fence the observation before publishing it to another collection. A worker can
       // replay a staged result after a crash without counting twice or using a stale reply.
       const claimed = await this.jobs.updateOne(guard, { $set: { observation } });
-      if (!claimed.matchedCount) return INTERVAL_MS;
+      if (!claimed.matchedCount) return REGISTRY_INTERVAL_MS;
     }
     const { outcome, checkedAt } = observation;
     await this.saveObservation(job, target, outcome, checkedAt);
     const finished = this.now();
     const complete = job.processed + 1 === job.total;
+    const nextCheckAt = new Date(Math.max(finished.getTime(), checkedAt.getTime() + REGISTRY_INTERVAL_MS));
     await this.jobs.updateOne(guard, {
       $inc: { processed: 1, [outcome]: 1 },
       $set: {
         ...(complete && { state: "completed" }), attempts: 0, message: "", updatedAt: finished,
-        leaseUntil: new Date(0), nextCheckAt: new Date(finished.getTime() + INTERVAL_MS),
+        leaseUntil: new Date(0), nextCheckAt,
       },
       $unset: { lease: "", observation: "" },
     });
-    return INTERVAL_MS;
+    return Math.max(0, nextCheckAt - this.now());
   }
 
   schedule(delay) {

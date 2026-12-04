@@ -3,7 +3,7 @@ import { badRequest, conflict } from "../lib/errors.js";
 import { germanDictionary } from "../lib/german-dictionary.js";
 
 const pageSize = 50;
-const filters = new Set(["all", "available", "unavailable", "unknown", "pending"]);
+const filters = new Set(["all", "checked", "available", "unavailable", "unknown", "pending"]);
 
 function parseQuery({ prefix = "", filter = "all", after = "" }) {
   if (!filters.has(filter)) throw badRequest("Choose a dictionary status.");
@@ -43,16 +43,17 @@ export function createGermanDictionaryController({ germanDictionaryScan }) {
       // Rows may be written just before a worker commits the count. Publish only committed ordinals.
       const committed = { runId: state.runId, ordinal: { $lt: state.processed } };
       let items;
-      if (filter === "all" || filter === "pending") {
+      if (filter === "all" || filter === "checked" || filter === "pending") {
         const labels = await germanDictionaryScan.labelsForCatalogue(catalogueId);
         const from = Math.max(filter === "pending" ? state.processed : 0,
           lowerBound(labels, after || prefix, Boolean(after)));
-        const page = labels.slice(from, from + pageSize + 1).filter(label => label.startsWith(prefix));
+        const end = filter === "checked" ? Math.min(state.processed, from + pageSize + 1) : from + pageSize + 1;
+        const page = labels.slice(from, end).filter(label => label.startsWith(prefix));
         const done = page.slice(0, Math.max(0, state.processed - from));
-        const observations = done.length && filter === "all" ? await germanDictionaryScan.results
+        const observations = done.length ? await germanDictionaryScan.results
           .find({ _id: { $in: done.map(label => state.runId + "/" + label) }, ordinal: committed.ordinal }).toArray() : [];
         const byLabel = new Map(observations.map(row => [row.label, row]));
-        if (filter === "all" && byLabel.size !== done.length) throw conflict("Dictionary results changed. Reload this page.");
+        if (byLabel.size !== done.length) throw conflict("Dictionary results changed. Reload this page.");
         items = page.map(label => item(label, byLabel.get(label)));
       } else if (state.processed) {
         const range = { ...(after ? { $gt: after } : { $gte: prefix }), $lt: prefix + "\uffff" };

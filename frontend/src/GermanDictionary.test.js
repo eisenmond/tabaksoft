@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AuthProvider } from "./auth/AuthProvider";
 import App from "./App";
+import KeywordScan from "./KeywordScan";
 
 const checkedAt = "2026-12-04T10:15:00.000Z";
 const retryAt = "2026-12-04T10:30:00.000Z";
@@ -67,4 +68,95 @@ test("opens the German dictionary, browses checks and resumes the same registry 
   userEvent.click(await screen.findByRole("button", { name: "Resume scan" }));
   await screen.findByRole("button", { name: "Pause scan" });
   expect(operations).toEqual(["/api/v1/domain-hunter/german-dictionary/scan","/api/v1/domain-hunter/german-dictionary/scan/pause","/api/v1/domain-hunter/german-dictionary/scan"]);
+});
+
+test("refreshes a visible running dictionary every second without overlapping status requests", async () => {
+  jest.useFakeTimers();
+  let hidden = false;
+  const visibility = jest.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const tick = (time) => act(async () => { jest.advanceTimersByTime(time); });
+  const changeVisibility = (value) => act(async () => {
+    hidden = value;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const response = processed => ({
+    status: 200, ok: true, json: async () => ({ data: {
+      state: processed === 4 ? "completed" : "running", total: 4, processed,
+      available: processed, unavailable: 0, unknown: 0, startedAt: checkedAt, updatedAt: checkedAt,
+      nextCheckAt: null, message: "",
+    } }),
+  });
+  let finish;
+  global.fetch = jest.fn()
+    .mockResolvedValueOnce(response(1))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue(response(4));
+  try {
+    await act(async () => { render(<KeywordScan dictionary onProgress={jest.fn()} />); });
+    expect(screen.getByRole("progressbar")).toHaveAttribute("value", "1");
+    await tick(999);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    await tick(1);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    await tick(4000);
+    await changeVisibility(true);
+    await changeVisibility(false);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    await changeVisibility(true);
+    await act(async () => { finish(response(2)); });
+    await tick(8000);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    await changeVisibility(false);
+    expect(screen.getByRole("progressbar")).toHaveAttribute("value", "4");
+    await tick(1000);
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    visibility.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+test("browses checked names while a running scan refreshes the current page", async () => {
+  jest.useFakeTimers();
+  const tick = time => act(async () => { jest.advanceTimersByTime(time); });
+  const response = data => ({ status: 200, ok: true, json: async () => ({ data }) });
+  let processed = 20;
+  let finishRefresh;
+  const pageRequests = [];
+  global.fetch = jest.fn(async (input, options) => {
+    const { pathname, searchParams } = new URL(input);
+    if (pathname.endsWith("/auth/refresh")) return response({ accessToken: "test", user: { id: "1", name: "Admin fixture", role: "admin" } });
+    if (pathname.endsWith("/candidates")) return response({ items: [], next: null, snapshotImportedAt: null });
+    if (pathname.endsWith("/german-dictionary/scan")) return response({ state: "running", total: 100, processed: processed++, available: 3, unknown: 1, unavailable: processed - 5, startedAt: checkedAt, updatedAt: checkedAt, message: "" });
+    const filter = searchParams.get("filter"), after = searchParams.get("after");
+    pageRequests.push({filter, after, signal: options.signal});
+    const rows = {total: 100, source, next: null, items: [word("Aal","available")]};
+    if (filter !== "checked") return response(rows);
+    if (after) return response({...rows, items:[word("Zügel","unknown")]});
+    if (pageRequests.filter(r => r.filter === "checked" && !r.after).length > 1) {
+      return new Promise(resolve => { finishRefresh = () => resolve(response(rows)); });
+    }
+    return response({...rows, next:"aal"});
+  });
+  try {
+    await act(async () => {render(<AuthProvider><App /></AuthProvider>);});
+    await act(async () => {userEvent.click(screen.getByRole("button", {name:"Domain Hunter"}));});
+    await act(async () => {userEvent.click(screen.getByRole("button", {name:"German dictionary"}));});
+    await act(async () => {userEvent.selectOptions(screen.getByRole("combobox", {name:/Availability/}), "checked");});
+    expect(screen.getByText("aal.ch")).toBeInTheDocument();
+    await tick(1000);
+    await tick(1000);
+    expect(finishRefresh).toBeDefined();
+    expect(pageRequests.filter(r => r.filter === "checked" && !r.after)).toHaveLength(2);
+    expect(pageRequests.at(-1).signal.aborted).toBe(false);
+    expect(screen.getByText("aal.ch")).toBeInTheDocument();
+    expect(screen.getByRole("button", {name:"Next"})).toBeEnabled();
+    await act(async () => {userEvent.click(screen.getByRole("button", {name:"Next"}));});
+    await act(async () => {finishRefresh();});
+    expect(screen.getByText("zügel.ch")).toBeInTheDocument();
+    expect(screen.getByRole("combobox",{ name:/Availability/ })).toHaveValue("checked");
+    expect(within(screen.getByRole("row",{name:/zügel.ch/i})).getByText("Unresolved")).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
 });

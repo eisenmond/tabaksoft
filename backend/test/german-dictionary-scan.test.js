@@ -109,3 +109,46 @@ test("the dictionary and keyword workers share registry limits and preserve vers
   assert.deepEqual([fresh.total,fresh.processed],[1,0]);
   assert.equal(await second.results.countDocuments({runId:fresh.runId}),0);
 });
+
+test("healthy scans start once per second and wait for any slower registry reply", options, async t => {
+  assert.equal(uri,"mongodb://127.0.0.1:27118");
+  const { GermanDictionaryScan } = await import("../src/lib/german-dictionary-scan.js");
+  const client = await MongoClient.connect(uri);
+  const db = client.db(testDb());
+  t.after(async () => { await db.dropDatabase(); await client.close(); });
+  const start = Date.now();
+  let time = start;
+  const starts = [];
+  let enter, finish;
+  const slowStarted = new Promise(resolve => { enter = resolve; });
+  const slowReply = new Promise(resolve => { finish = resolve; });
+  const scanner = new GermanDictionaryScan({
+    db, domainAvailability: new DomainAvailabilityDAO(db), now: () => new Date(time),
+    dictionary: { id:"test-cadence", labels:["ahorn","birke","weide"] },
+    check: async () => {
+      starts.push(time);
+      if (starts.length === 2) { enter(); await slowReply; }
+      else time += 300;
+      return true;
+    },
+  });
+  await scanner.start();
+  const delay = await scanner.step();
+  assert.equal(delay,700);
+  assert.equal((await scanner.status()).nextCheckAt.getTime(),start+1000);
+  time = start+999;
+  await assert.rejects(scanner.pacer.attempt("manuell.ch", async () => true),
+    error => error.code==="REGISTRY_SLOT_BUSY" && error.retryAt.getTime()===start+1000);
+  time++;
+  const slow = scanner.step();
+  await slowStarted;
+  time += 1500;
+  let extraCalls = 0;
+  await assert.rejects(scanner.pacer.attempt("manuell.ch", async () => { extraCalls++; return true; }),
+    error => error.code==="REGISTRY_SLOT_BUSY");
+  finish();
+  assert.equal(await slow,0);
+  await scanner.step();
+  assert.equal(extraCalls,0);
+  assert.deepEqual(starts,[start,start+1000,start+2500]);
+});

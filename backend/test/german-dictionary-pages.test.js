@@ -46,6 +46,13 @@ test("German dictionary paging keeps unknown, pending and previous-run observati
   assert.equal(page.items[3].checkedAt,null);
   const free=(await (await query({filter:"available"})).json()).data;
   assert.deepEqual(free.items.map(x=>x.domain),["aale.ch"]);
+  const checkedPage = await query({filter:"checked"});
+  assert.equal(checkedPage.status,200);
+  const checked = (await checkedPage.json()).data;
+  assert.deepEqual(checked.items.map(row => [row.word, row.status]),[
+    ["aal","unavailable"],["aale","available"],["aales","unknown"],
+  ]);
+  assert.equal(checked.next,null);
   const pending=(await (await query({filter:"pending"})).json()).data;
   assert.deepEqual(pending.items.map(x=>x.word),["aals","ärger","öfen"]);
   assert.equal((await query({filter:"invalid"})).status,400);

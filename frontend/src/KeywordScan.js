@@ -24,7 +24,12 @@ export default function KeywordScan({ onProgress, dictionary = false }) {
     if (busy) return;
     const request = new AbortController();
     let timer;
+    let pending = false;
+    const hidden = () => dictionary && document.hidden;
     async function poll() {
+      if (pending || hidden()) return;
+      pending = true;
+      const started = Date.now();
       try {
         const result = await api(endpoint, { signal: request.signal });
         if (request.signal.aborted || action.current) return;
@@ -32,12 +37,28 @@ export default function KeywordScan({ onProgress, dictionary = false }) {
         setLoadError("");
       } catch (error) {
         if (!request.signal.aborted) setLoadError(error.message);
+      } finally {
+        pending = false;
       }
-      if (!request.signal.aborted) timer = setTimeout(poll, previous.current?.state === "running" ? 5000 : 15000);
+      if (request.signal.aborted || hidden()) return;
+      let delay = 15000;
+      if (previous.current?.state === "running") {
+        delay = dictionary ? Math.max(0, 1000 - (Date.now() - started)) : 5000;
+      }
+      timer = setTimeout(poll, delay);
     }
+    function visibilityChanged() {
+      clearTimeout(timer);
+      if (!hidden()) poll();
+    }
+    if (dictionary) document.addEventListener("visibilitychange", visibilityChanged);
     poll();
-    return () => { clearTimeout(timer); request.abort(); };
-  }, [accept, busy, endpoint]);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+      if (dictionary) document.removeEventListener("visibilitychange", visibilityChanged);
+    };
+  }, [accept, busy, dictionary, endpoint]);
   useEffect(() => () => action.current?.abort(), []);
 
   async function changeScan() {

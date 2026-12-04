@@ -3,7 +3,7 @@ import KeywordScan from "./KeywordScan";
 import PageButtons from "./HunterPageButtons";
 import usePage from "./useHunterPage";
 
-const filters = { all: "All names", available: "Available", unavailable: "Unavailable", unknown: "Unresolved", pending: "Pending" };
+const filters = { all: "All names", checked: "Checked names", available: "Available", unavailable: "Unavailable", unknown: "Unresolved", pending: "Pending" };
 
 export default function GermanDictionary() {
   const [filter, setFilter] = useState("all");
@@ -45,6 +45,6 @@ export default function GermanDictionary() {
         <td>{checkedAt ? <time dateTime={checkedAt}>{new Date(checkedAt).toLocaleString()}</time> : "—"}</td>
       </tr>)}</tbody>
     </table></div>}
-    <PageButtons cursors={cursors} setCursors={setCursors} next={data?.next} loading={loading} />
+    <PageButtons cursors={cursors} setCursors={setCursors} next={data?.next} loading={loading && !data} />
   </section>;
 }
