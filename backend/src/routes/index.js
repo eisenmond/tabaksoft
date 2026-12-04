@@ -1,3 +1,4 @@
+import { asyncHandler } from "../lib/async-handler.js";
 import { Router } from "express";
 import { createAuthController } from "../controllers/auth.controller.js";
 import { createProjectsController } from "../controllers/projects.controller.js";
@@ -46,6 +47,12 @@ export function createApiRouter({ daos, config }) {
   router.post("/domain-hunter/import", adminOnly, domainHunter.importZone);
   router.get("/domain-hunter/candidates", adminOnly, domainCandidates.list);
   router.get("/domain-hunter/grails", adminOnly, domainGrails.list);
+  const scanResponse = (action) => asyncHandler(async (_req, res) => {
+    const data = await daos.keywordScan[action]();
+    res.set("Cache-Control", "no-store").json({ data });
+  });
+  router.route("/domain-hunter/keyword-scan").get(adminOnly, scanResponse("status")).post(adminOnly, scanResponse("start"));
+  router.post("/domain-hunter/keyword-scan/pause", adminOnly, scanResponse("pause"));
   router.get("/domain-hunter/keywords", adminOnly, domainKeywords.list);
   router.get("/domain-hunter/available", adminOnly, domainHunter.available);
   router.post("/domain-hunter/check", adminOnly, createRateLimiter({ windowMs: 60_000, max: 8 }), domainHunter.check);

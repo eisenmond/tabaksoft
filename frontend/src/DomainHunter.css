@@ -494,3 +494,88 @@
     padding: 16px;
   }
 }
+
+.hunter-keyword-scan {
+  border-block: 1px solid var(--line);
+  padding: 14px 0;
+}
+
+.hunter-scan-start {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.hunter-scan-start .primary {
+  width: auto;
+  min-height: 38px;
+  padding: 8px 16px;
+}
+
+.hunter-scan-start span,
+.hunter-scan-status {
+  color: #536258;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.hunter-scan-status {
+  margin-top: 8px;
+}
+
+.hunter-scan-status p {
+  margin: 4px 0;
+}
+
+.hunter-scan-status progress {
+  display: block;
+  width: min(100%, 32rem);
+  height: 10px;
+  accent-color: #57763b;
+}
+
+.hunter-keyword-filters {
+  grid-template-columns: minmax(9rem, 2fr) auto minmax(7rem, .8fr) minmax(10rem, 1fr);
+  align-items: end;
+}
+
+.hunter-keyword-filters .mini {
+  min-height: 40px;
+}
+
+.hunter-keywords .hunter-pages {
+  flex-wrap: wrap;
+}
+
+.hunter-keywords .hunter-pages > span:first-child {
+  margin-right: auto;
+}
+
+@media (max-width: 1080px) and (min-width: 801px), (max-width: 720px) {
+  .hunter-keyword-filters {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+@media (max-width: 440px) {
+  .hunter-keyword-filters label:has(select) {
+    grid-column: 1 / -1;
+  }
+}
+
+.hunter-keyword-sources {
+  margin-top: 18px;
+  color: #536258;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.hunter-keyword-sources summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.hunter-keyword-sources a {
+  color: #3e633a;
+}

@@ -63,6 +63,8 @@ export function checkAvailability(ascii) {
       const code = /^\s*(-?\d+)\s*:/.exec(response)?.[1];
       if (code === "1" || code === "0") resolve(code === "1");
       else if (code === "-95") reject(new AppError(429, "DOMAIN_CHECK_LIMIT", "Switch is limiting availability checks. Try again later."));
+      else if (code === "-99") reject(new AppError(503, "DOMAIN_CHECK_TEMPORARY", "Switch Domain Check is temporarily unavailable."));
+      else if (code === "-1") reject(new AppError(400, "DOMAIN_CHECK_INVALID", "Switch could not check this domain name."));
       else reject(new Error(`Unexpected Domain Check result code ${code ?? "(none)"}`));
     });
   });

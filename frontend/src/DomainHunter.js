@@ -3,25 +3,11 @@ import { api } from "./api/client";
 import IndustryDomains from "./IndustryDomains";
 import GrailDomains from "./GrailDomains";
 import KeywordDomains from "./KeywordDomains";
+import usePage from "./useHunterPage";
 import "./DomainHunter.css";
 
 const endpoint = "/domain-hunter";
 const formatDate = (value) => new Date(value).toLocaleString();
-
-function usePage(path, revision = 0) {
-  const [request, setRequest] = useState(null);
-  useEffect(() => {
-    let current = true;
-    const abort = new AbortController();
-    setRequest((previous) => previous?.path === path ? { ...previous, error: undefined, loading: true } : { path, loading: true });
-    api(path, { signal: abort.signal }).then(
-      (data) => { if (current) setRequest({ path, data }); },
-      (error) => { if (current) setRequest({ path, error: error.message }); },
-    );
-    return () => { current = false; abort.abort(); };
-  }, [path, revision]);
-  return request?.path === path ? request : { loading: true };
-}
 
 function PageButtons({ cursors, setCursors, next, loading }) {
   if (!cursors.length && !next) return null;
@@ -232,19 +218,9 @@ function ZoneIndex() {
   </div>;
 }
 
-function KeywordPage({ words }) {
-  const { data, error, loading } = usePage(`${endpoint}/keywords?words=${words}`);
-  return <section className="panel hunter-keywords" aria-labelledby="hunter-keywords-title">
-    <div className="panel-title"><h2 id="hunter-keywords-title">{words}-word domains</h2></div>
-    <p className="hunter-note">Compare each English keyword with its German counterpart. The word count uses the English phrase.</p>
-    {loading && <p className="empty" role="status">Loading keyword domains…</p>}
-    {error && <p className="notice error" role="alert">{error}</p>}
-    {data && <KeywordDomains items={data.items} />}
-  </section>;
-}
-
 export default function DomainHunter() {
   const [view, setView] = useState("3");
+  const [keywordLanguage, setKeywordLanguage] = useState("english");
   return <>
     <header className="page-header hunter-header"><div>
       <h1>Domain Hunter</h1><p>Find .ch domains by keyword, name length or industry.</p>
@@ -261,8 +237,8 @@ export default function DomainHunter() {
     {view === "zone" && <ZoneIndex />}
     {view === "industries" && <IndustryDomains />}
     {view === "grails" && <GrailDomains />}
-    {view === "1-word" && <KeywordPage key={view} words={1} />}
-    {view === "2-word" && <KeywordPage key={view} words={2} />}
+    {(view === "1-word" || view === "2-word") && <KeywordDomains key={view} words={view === "1-word" ? 1 : 2}
+      language={keywordLanguage} onLanguageChange={setKeywordLanguage} />}
     {(view === "3" || view === "4") && <Availability key={view} length={view} />}
   </>;
 }

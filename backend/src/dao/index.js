@@ -7,6 +7,8 @@ import { SessionsDAO } from "./sessions.dao.js";
 import { DomainHunterDAO } from "./domain-hunter.dao.js";
 import { DomainAvailabilityDAO } from "./domain-availability.dao.js";
 import { DomainIndustriesDAO } from "./domain-industries.dao.js";
+import { KeywordScan } from "../lib/keyword-scan.js";
+import { keywordDomains } from "../lib/domain-keywords.js";
 
 export async function connectDatabase(config) {
   const client = new MongoClient(config.mongoUri);
@@ -22,5 +24,6 @@ export async function connectDatabase(config) {
     passwordHash: await hashPassword(config.adminPassword),
   });
   daos.domainHunter = new DomainHunterDAO(db);
+  daos.keywordScan = new KeywordScan({ db, domainAvailability: daos.domainAvailability, domains: keywordDomains });
   return { client, daos };
 }
