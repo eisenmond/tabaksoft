@@ -43,6 +43,7 @@ export function getConfig() {
     termsVersion: process.env.TERMS_VERSION || "",
     privacyVersion: process.env.PRIVACY_VERSION || "",
     clientOrigin,
+    chZoneTsigKeyFile: process.env.CH_ZONE_TSIG_KEY_FILE || "",
     adminName: process.env.ADMIN_NAME || "Administrator",
     adminEmail: process.env.ADMIN_EMAIL,
     adminPassword: process.env.ADMIN_PASSWORD,

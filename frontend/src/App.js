@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api/client";
 import { useAuth } from "./auth/AuthProvider";
+import DomainHunter from "./DomainHunter";
 import "./App.css";
 
 const emptyUser = { name: "", email: "", role: "user" };
@@ -57,6 +58,29 @@ function App() {
   const [page, setPage] = useState("dashboard");
   if (loading) return <main className="login-page"><p className="empty" role="status">Restoring your session…</p></main>;
   if (!session) return <Login onLogin={login} />;
-  return <div className="admin-shell"><aside className="sidebar"><div className="side-brand"><span>M</span><div>MERN BASIC<small>Publishing platform</small></div></div><nav className="side-nav"><p>WORKSPACE</p><button className={page === "dashboard" ? "active" : ""} onClick={() => setPage("dashboard")}><i>⌂</i>Dashboard</button>{session.user.role === "admin" && <><p>MANAGE</p><button className={page === "administration" ? "active" : ""} onClick={() => setPage("administration")}><i>♙</i>Administration</button></>}</nav><div className="side-user"><div className="avatar">{session.user.name.charAt(0)}</div><div><strong>{session.user.name}</strong><small>{session.user.role}</small></div><button onClick={logout} title="Sign out">↗</button></div></aside><main className="content">{page === "administration" ? <Administration /> : <Dashboard session={session} />}</main></div>;
+  const isAdmin = session.user.role === "admin";
+  const currentPage = isAdmin ? page : "dashboard";
+  return <div className="admin-shell">
+    <aside className="sidebar">
+      <div className="side-brand"><span>M</span><div>MERN BASIC<small>Publishing platform</small></div></div>
+      <nav className="side-nav" aria-label="Workspace">
+        <p>WORKSPACE</p>
+        <button className={currentPage === "dashboard" ? "active" : ""} onClick={() => setPage("dashboard")}><i aria-hidden="true">⌂</i>Dashboard</button>
+        {isAdmin && <>
+          <button className={currentPage === "domain-hunter" ? "active" : ""} onClick={() => setPage("domain-hunter")}><i aria-hidden="true">◎</i>Domain Hunter</button>
+          <p>MANAGE</p>
+          <button className={currentPage === "administration" ? "active" : ""} onClick={() => setPage("administration")}><i aria-hidden="true">♙</i>Administration</button>
+        </>}
+      </nav>
+      <div className="side-user">
+        <div className="avatar">{session.user.name.charAt(0)}</div><div><strong>{session.user.name}</strong><small>{session.user.role}</small></div><button onClick={logout} title="Sign out">↗</button>
+      </div>
+    </aside>
+    <main className="content">
+      {currentPage === "administration" && <Administration />}
+      {currentPage === "domain-hunter" && <DomainHunter />}
+      {currentPage === "dashboard" && <Dashboard session={session} />}
+    </main>
+  </div>;
 }
 export default App;
