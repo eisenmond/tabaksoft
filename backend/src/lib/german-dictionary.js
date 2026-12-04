@@ -13,3 +13,15 @@ export const germanDictionary = {
     url: "https://packages.debian.org/trixie/wswiss",
   },
 };
+
+// The word file and MongoDB use the same binary ordering for these NFC Latin labels.
+export function lowerBound(labels, value, exclusive = false) {
+  let start = 0;
+  let end = labels.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (labels[middle] < value || (exclusive && labels[middle] === value)) start = middle + 1;
+    else end = middle;
+  }
+  return start;
+}

@@ -3,11 +3,79 @@ import userEvent from "@testing-library/user-event";
 import { AuthProvider } from "./auth/AuthProvider";
 import App from "./App";
 import KeywordScan from "./KeywordScan";
+import GermanDictionary from "./GermanDictionary";
 
 const checkedAt = "2026-12-04T10:15:00.000Z";
 const retryAt = "2026-12-04T10:30:00.000Z";
 const source = { name: "German dictionary", url: "https://example.org/deutsch", version: "2026.1" };
 const word = (value, status) => ({ word: value, domain: value.toLowerCase() + ".ch", status, checkedAt: status === "pending" ? null : checkedAt });
+
+test("shows Swiss Trends coverage and lets a user filter checked domains for matched queries", async () => {
+  const trends = {
+    sourceUrl: "https://trends.google.com/trending?geo=CH", region: "CH",
+    firstFetchedAt: "2026-12-03T11:10:00.000Z", lastFetchedAt: checkedAt, matchedWords: 2, snapshots: 2,
+  };
+  const publishedAt = "2026-12-03T09:00:00.000Z";
+  const matched = { ...word("Winter", "available"), trend: { query: "winter", publishedAt, approxTraffic: "200+",
+    volumeLowerBound: 200, fetchedAt: checkedAt, sourceUrl: "https://trends.google.com/trending/rss?geo=CH" } };
+  const absent = { ...word("Aal", "unavailable"), trend: null };
+  const unreported = { ...word("Zug", "available"), trend: {
+    ...matched.trend, query: "Zug", approxTraffic: "unreported", volumeLowerBound: null,
+  } };
+  const requests = [];
+  const response = data => ({ status: 200, ok: true, json: async () => ({ data }) });
+  global.fetch = jest.fn(async input => {
+    const { pathname, searchParams } = new URL(input);
+    if (pathname.endsWith("/scan")) return response({
+      state: "running", processed: 2, available: 1, unavailable: 1, unknown: 0, total: 300,
+      startedAt: checkedAt, updatedAt: checkedAt, nextCheckAt: null, message: "",
+    });
+    const query = Object.fromEntries(searchParams);
+    requests.push(query);
+    return response({ source, total: 300, trends, items: query.trends === "matched" ? [matched, unreported] : query.after ? [absent] : [matched, absent, unreported],
+      next: !query.after && query.trends !== "matched" ? "winter" : null });
+  });
+
+  render(<GermanDictionary />);
+  const row = await screen.findByRole("row", { name: /winter.ch/i });
+  expect(within(row).getByText(/200\+ searches/)).toBeVisible();
+  expect(row.querySelector(`time[datetime="${publishedAt}"]`)).toBeInTheDocument();
+  expect(within(row).getByText("Available")).toBeVisible();
+  expect(screen.getByRole("row", { name: /aal.ch/i })).toHaveTextContent("No feed match");
+  expect(screen.getByRole("row", { name: /zug.ch/i })).toHaveTextContent("Search count unavailable");
+  expect(screen.getByRole("link", { name: "Trending Now in Switzerland" })).toHaveAttribute("href", trends.sourceUrl);
+  const explore = new URL(within(row).getByRole("link", { name: /Explore Winter/ }).href);
+  expect(explore.origin + explore.pathname).toBe("https://trends.google.com/trends/explore");
+  expect(explore.searchParams.get("q")).toBe("Winter");
+  expect(explore.searchParams.get("geo")).toBe("CH");
+  expect(screen.getByText(/2 of 300 words/)).toBeVisible();
+  expect(screen.getByText(/unknown search interest/i)).toBeVisible();
+  userEvent.selectOptions(screen.getByLabelText("Availability"), "checked");
+  await waitFor(() => expect(requests.at(-1)).toMatchObject({ filter: "checked" }));
+  userEvent.click(await screen.findByRole("button", { name: "Next" }));
+  await waitFor(() => expect(requests.at(-1)).toMatchObject({ after: "winter" }));
+  await screen.findByText("aal.ch");
+  userEvent.selectOptions(screen.getByLabelText("Google Trends"), "matched");
+  expect(await screen.findByText("winter.ch")).toBeVisible();
+  expect(requests.at(-1)).toMatchObject({ filter: "checked", trends: "matched", after: "" });
+  expect(screen.queryByText("aal.ch")).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Availability" })).toHaveValue("checked");
+});
+
+test("keeps registry results visible before the first Trends snapshot", async () => {
+  global.fetch = jest.fn(async input => {
+    const data = new URL(input).pathname.endsWith("/scan")
+      ? { state: "idle", processed: 0, total: 25, available: 0, unavailable: 0, unknown: 0, message: "" }
+      : { items: [{ ...word("Bahn", "available"), trend: null }], source, total: 25, next: null,
+        trends: { sourceUrl: "https://trends.google.com/trending?geo=CH", region: "CH", firstFetchedAt: null, lastFetchedAt: null, matchedWords: 0, snapshots: 0 } };
+    return { status: 200, ok: true, json: async () => ({ data }) };
+  });
+  render(<GermanDictionary />);
+  const row = await screen.findByRole("row", { name: /bahn.ch/i });
+  expect(row).toHaveTextContent("Available");
+  expect(row).toHaveTextContent("Awaiting feed");
+  expect(screen.getByText(/waiting for the first snapshot/i)).toBeVisible();
+});
 
 test("opens the German dictionary, browses checks and resumes the same registry scan after returning", async () => {
   const operations = [];
