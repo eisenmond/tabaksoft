@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api/client";
 
-const endpoint = "/domain-hunter/keyword-scan";
 const labels = { idle: "Scan all domains", paused: "Resume scan", running: "Pause scan", completed: "Scan all domains again" };
+const dictionaryLabels = { ...labels, idle: "Scan German dictionary", completed: "Scan German dictionary again" };
 const number = (n) => n.toLocaleString();
 
-export default function KeywordScan({ onProgress }) {
+export default function KeywordScan({ onProgress, dictionary = false }) {
+  const endpoint = dictionary ? "/domain-hunter/german-dictionary/scan" : "/domain-hunter/keyword-scan";
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -36,7 +37,7 @@ export default function KeywordScan({ onProgress }) {
     }
     poll();
     return () => { clearTimeout(timer); request.abort(); };
-  }, [accept, busy]);
+  }, [accept, busy, endpoint]);
   useEffect(() => () => action.current?.abort(), []);
 
   async function changeScan() {
@@ -56,23 +57,27 @@ export default function KeywordScan({ onProgress }) {
     }
   }
 
-  return <section className="hunter-keyword-scan" aria-label="Full catalogue scan">
+  const buttonText = (dictionary ? dictionaryLabels : labels)[status?.state || "idle"];
+
+  return <section className="hunter-keyword-scan" aria-label={dictionary ? "German dictionary scan" : "Full catalogue scan"}>
     <div className="hunter-scan-start">
       <button type="button" className={status?.state === "running" ? "mini" : "primary"} disabled={!status || busy} onClick={changeScan}>
-        {labels[status?.state] || "Scan all domains"}
+        {buttonText}
       </button>
-      <span>Checks English and German names in both word lists. You can close this page while the scan runs.</span>
+      <span>{dictionary ? "Checks every dictionary name with the .ch registry." : "Checks English and German names in both keyword lists."} The dictionary and keyword scans share the registry rate limit. You can close this page while the scan runs.</span>
     </div>
     {status && <div className="hunter-scan-status">
       {status.state === "idle" ? <span>{number(status.total)} distinct .ch names</span> : <>
         <p><strong>{{ running: "Scanning", paused: "Paused", completed: "Scan complete" }[status.state]}</strong>
           {" · "}{number(status.processed)} of {number(status.total)} names processed</p>
-        <progress aria-label="Catalogue scan progress" value={status.processed} max={status.total || 1} />
-        <p>{number(status.available)} available · {number(status.unavailable)} unavailable · {number(status.unknown)} unresolved</p>
+        <progress aria-label={dictionary ? "Dictionary scan progress" : "Catalogue scan progress"} value={status.processed} max={status.total || 1} />
         {status.message && <p role="status">{status.message}
           {status.state === "running" && status.nextCheckAt && <> Next attempt <time dateTime={status.nextCheckAt}>{new Date(status.nextCheckAt).toLocaleString()}</time>.</>}
         </p>}
       </>}
+      {(dictionary || status.state !== "idle") && <p>{number(status.available)} available · {number(status.unavailable)} unavailable · {number(status.unknown)} unresolved{dictionary && <> · {number(status.total - status.processed)} pending</>}</p>}
+      {dictionary && status.startedAt && <p>Started <time dateTime={status.startedAt}>{new Date(status.startedAt).toLocaleString()}</time>
+        {status.updatedAt && <> · Updated <time dateTime={status.updatedAt}>{new Date(status.updatedAt).toLocaleString()}</time></>}</p>}
     </div>}
     {(actionError || loadError) && <p className="notice error" role="alert">{actionError || loadError}</p>}
   </section>;

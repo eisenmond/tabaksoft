@@ -2,21 +2,14 @@ import { useEffect, useState } from "react";
 import { api } from "./api/client";
 import IndustryDomains from "./IndustryDomains";
 import GrailDomains from "./GrailDomains";
+import GermanDictionary from "./GermanDictionary";
+import PageButtons from "./HunterPageButtons";
 import KeywordDomains from "./KeywordDomains";
 import usePage from "./useHunterPage";
 import "./DomainHunter.css";
 
 const endpoint = "/domain-hunter";
 const formatDate = (value) => new Date(value).toLocaleString();
-
-function PageButtons({ cursors, setCursors, next, loading }) {
-  if (!cursors.length && !next) return null;
-  return <div className="hunter-pages">
-    <button type="button" className="mini" disabled={loading || !cursors.length} onClick={() => setCursors(cursors.slice(0, -1))}>Previous</button>
-    <span>Page {cursors.length + 1}</span>
-    <button type="button" className="mini" disabled={loading || !next} onClick={() => setCursors([...cursors, next])}>Next</button>
-  </div>;
-}
 
 function Availability({ length }) {
   const [mode, setMode] = useState("candidates");
@@ -230,10 +223,12 @@ export default function DomainHunter() {
       <button type="button" aria-pressed={view === "4"} onClick={() => setView("4")}>4-character domains</button>
       <button type="button" aria-pressed={view === "1-word"} onClick={() => setView("1-word")}>1-word domains</button>
       <button type="button" aria-pressed={view === "2-word"} onClick={() => setView("2-word")}>2-word domains</button>
+      <button type="button" aria-pressed={view === "dictionary"} onClick={() => setView("dictionary")}>German dictionary</button>
       <button type="button" aria-pressed={view === "grails"} onClick={() => setView("grails")}>Grail domains</button>
       <button type="button" aria-pressed={view === "industries"} onClick={() => setView("industries")}>Industries</button>
       <button type="button" aria-pressed={view === "zone"} onClick={() => setView("zone")}>Zone index</button>
     </nav>
+    {view === "dictionary" && <GermanDictionary />}
     {view === "zone" && <ZoneIndex />}
     {view === "industries" && <IndustryDomains />}
     {view === "grails" && <GrailDomains />}

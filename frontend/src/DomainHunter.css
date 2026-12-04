@@ -579,3 +579,15 @@
 .hunter-keyword-sources a {
   color: #3e633a;
 }
+
+.hunter-dictionary .hunter-note a { color: inherit; }
+.hunter-dictionary-filters {
+  grid-template-columns: minmax(9rem, 2fr) auto minmax(9rem, 1fr);
+  align-items: end;
+}
+.hunter-dictionary-filters .mini { min-height: 40px; }
+
+@media (max-width: 960px) and (min-width: 801px), (max-width: 560px) {
+  .hunter-dictionary-filters { grid-template-columns: minmax(0, 1fr) auto; }
+  .hunter-dictionary-filters label:last-child { grid-column: 1 / -1; }
+}

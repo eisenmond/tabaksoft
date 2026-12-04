@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { RegistryPacer } from "./registry-pacer.js";
 import { checkAvailability, parseDomain } from "./ch-availability.js";
 
 const CURRENT = "current";
@@ -8,20 +9,22 @@ const IDLE_POLL_MS = 15000;
 const emptyCounts = { processed: 0, available: 0, unavailable: 0, unknown: 0 };
 
 export class KeywordScan {
-  constructor({ db, domainAvailability, domains, check = checkAvailability, now = () => new Date() }) {
-    this.jobs = db.collection("domain_hunter_keyword_scans");
+  constructor({ db, domainAvailability, domains, check = checkAvailability, now = () => new Date(),
+    registryPacer = new RegistryPacer(db, now), catalogueId, collection = "domain_hunter_keyword_scans" }) {
+    this.jobs = db.collection(collection);
+    this.pacer = registryPacer;
     this.availability = domainAvailability;
-    this.domains = [...new Set(domains)];
-    this.catalogue = createHash("sha256").update(this.domains.join("\n")).digest("hex");
+    this.domains = catalogueId ? domains : [...new Set(domains)];
+    this.catalogue = catalogueId || createHash("sha256").update(this.domains.join("\n")).digest("hex");
     this.check = check;
     this.now = now;
   }
 
   async status() {
     const job = await this.jobs.findOne({ _id: CURRENT });
-    if (!job) return { state: "idle", total: this.domains.length, ...emptyCounts, startedAt: null, updatedAt: null, nextCheckAt: null, message: "" };
+    if (!job) return { runId: null, catalogueId: this.catalogue, state: "idle", total: this.domains.length, ...emptyCounts, startedAt: null, updatedAt: null, nextCheckAt: null, message: "" };
     const { state, total, processed, available, unavailable, unknown, startedAt, updatedAt, nextCheckAt, message } = job;
-    return { state, total, processed, available, unavailable, unknown, startedAt, updatedAt, nextCheckAt: state === "completed" ? null : nextCheckAt, message };
+    return { runId: job.runId, catalogueId: job.catalogue, state, total, processed, available, unavailable, unknown, startedAt, updatedAt, nextCheckAt: state === "completed" ? null : nextCheckAt, message };
   }
 
   async start() {
@@ -32,7 +35,7 @@ export class KeywordScan {
       await this.jobs.updateOne({ _id: CURRENT, runId: prior.runId, state: "paused" }, { $set: { state: "running", updatedAt: now } });
     } else if (!prior || prior.state === "completed") {
       // Keep the run's list immutable even if a different catalogue ships during the scan.
-      await this.jobs.updateOne({ _id: this.catalogue }, { $setOnInsert: { domains: this.domains } }, { upsert: true });
+      await this.saveCatalogue();
       const job = {
         runId: randomUUID(), state: this.domains.length ? "running" : "completed",
         catalogue: this.catalogue, total: this.domains.length, ...emptyCounts, attempts: 0,
@@ -52,6 +55,14 @@ export class KeywordScan {
   async pause() {
     await this.jobs.updateOne({ _id: CURRENT, state: "running" }, { $set: { state: "paused", updatedAt: this.now() } });
     return this.status();
+  }
+
+  async saveCatalogue() {
+    await this.jobs.updateOne({ _id: this.catalogue }, { $setOnInsert: { domains: this.domains } }, { upsert: true });
+  }
+
+  async saveObservation(job, target, outcome, checkedAt) {
+    if (outcome !== "unknown") await this.availability.saveCheck(target, outcome === "available", checkedAt);
   }
 
   async getDomains(catalogue) {
@@ -79,28 +90,33 @@ export class KeywordScan {
     const guard = { _id: CURRENT, runId: job.runId, lease };
     const domains = await this.getDomains(job.catalogue);
     const target = parseDomain(domains[job.processed]);
-    let available;
-    try {
-      available = await this.check(target.ascii);
-    } catch (error) {
-      const attempts = job.attempts + 1;
-      const restricted = error.code === "DOMAIN_CHECK_LIMIT";
-      const unavailableService = error.code === "DOMAIN_CHECK_TEMPORARY";
-      if (restricted || unavailableService || (error.code !== "DOMAIN_CHECK_INVALID" && attempts < 3)) {
-        const initialDelay = restricted ? 15 * 60000 : unavailableService ? 60000 : 10000;
-        const delay = Math.min(initialDelay * 2 ** Math.min(attempts - 1, 8), 3600000);
-        const finished = this.now();
-        const message = restricted ? "SWITCH is limiting checks. This scan will retry automatically." : "The registry check failed. This scan will retry automatically.";
-        await this.jobs.updateOne(guard, { $set: {
-          attempts, nextCheckAt: new Date(finished.getTime() + delay), updatedAt: finished, leaseUntil: new Date(0), message,
-        }, $unset: { lease: "" } });
-        return delay;
+    let observation = job.observation;
+    if (!observation) {
+      try {
+        const available = await this.pacer.attempt(target.ascii, this.check);
+        observation = { outcome: available === true ? "available" : available === false ? "unavailable" : "unknown", checkedAt: now };
+      } catch (error) {
+        const busy = error.code === "REGISTRY_SLOT_BUSY";
+        const attempts = busy ? job.attempts : job.attempts + 1;
+        if (error.retryAt || (error.code !== "DOMAIN_CHECK_INVALID" && attempts < 3)) {
+          const finished = this.now();
+          const delay = error.retryAt ? Math.max(100, error.retryAt - finished) : 10000 * 2 ** (attempts - 1);
+          const message = busy && delay < 3000 ? "" : error.code === "DOMAIN_CHECK_LIMIT" || busy
+            ? "The registry is busy. This scan will retry automatically." : "The registry check failed. This scan will retry automatically.";
+          await this.jobs.updateOne(guard, { $set: {
+            attempts, nextCheckAt: new Date(finished.getTime() + delay), updatedAt: finished, leaseUntil: new Date(0), message,
+          }, $unset: { lease: "" } });
+          return delay;
+        }
+        observation = { outcome: "unknown", checkedAt: now };
       }
+      // Fence the observation before publishing it to another collection. A worker can
+      // replay a staged result after a crash without counting twice or using a stale reply.
+      const claimed = await this.jobs.updateOne(guard, { $set: { observation } });
+      if (!claimed.matchedCount) return INTERVAL_MS;
     }
-
-    // A failed or invalid lookup never replaces an earlier, timestamped registry result.
-    const outcome = available === true ? "available" : available === false ? "unavailable" : "unknown";
-    if (outcome !== "unknown") await this.availability.saveCheck(target, available, now);
+    const { outcome, checkedAt } = observation;
+    await this.saveObservation(job, target, outcome, checkedAt);
     const finished = this.now();
     const complete = job.processed + 1 === job.total;
     await this.jobs.updateOne(guard, {
@@ -109,7 +125,7 @@ export class KeywordScan {
         ...(complete && { state: "completed" }), attempts: 0, message: "", updatedAt: finished,
         leaseUntil: new Date(0), nextCheckAt: new Date(finished.getTime() + INTERVAL_MS),
       },
-      $unset: { lease: "" },
+      $unset: { lease: "", observation: "" },
     });
     return INTERVAL_MS;
   }

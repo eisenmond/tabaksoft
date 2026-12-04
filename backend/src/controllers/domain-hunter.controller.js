@@ -3,7 +3,7 @@ import { access } from "node:fs/promises";
 import { domainToASCII } from "node:url";
 import { asyncHandler } from "../lib/async-handler.js";
 import { transferZone, ZoneTransferError } from "../lib/ch-zone.js";
-import { checkAvailability, parseDomain, parseShortDomain } from "../lib/ch-availability.js";
+import { parseDomain, parseShortDomain } from "../lib/ch-availability.js";
 import { parseShortQuery } from "../lib/ch-short-candidates.js";
 import { AppError, badRequest, conflict } from "../lib/errors.js";
 
@@ -20,7 +20,7 @@ function parseSearch(query = "") {
   return ascii;
 }
 
-export function createDomainHunterController({ domainHunter, domainAvailability, config }) {
+export function createDomainHunterController({ domainHunter, domainAvailability, registryPacer, config }) {
   const keyFile = config.chZoneTsigKeyFile;
   const keyIsReadable = () => keyFile ? access(keyFile, constants.R_OK).then(() => true, () => false) : false;
   const getStatus = async () => ({ ...await domainHunter.getStatus(), configured: await keyIsReadable() });
@@ -41,7 +41,7 @@ export function createDomainHunterController({ domainHunter, domainAvailability,
       const checkedAt = new Date();
       let available;
       try {
-        available = await checkAvailability(domain.ascii);
+        available = await registryPacer.check(domain.ascii);
       } catch (error) {
         if (error instanceof AppError) throw error;
         console.error("Switch Domain Check failed", error);

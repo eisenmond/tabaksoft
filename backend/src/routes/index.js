@@ -11,6 +11,7 @@ import { createDomainCandidatesController } from "../controllers/domain-candidat
 import { createDomainGrailsController } from "../controllers/domain-grails.controller.js";
 import { createDomainHunterController } from "../controllers/domain-hunter.controller.js";
 import { createDomainIndustriesController } from "../controllers/domain-industries.controller.js";
+import { createGermanDictionaryController } from "../controllers/german-dictionary.controller.js";
 import { createDomainKeywordsController } from "../controllers/domain-keywords.controller.js";
 
 export function createApiRouter({ daos, config }) {
@@ -47,12 +48,18 @@ export function createApiRouter({ daos, config }) {
   router.post("/domain-hunter/import", adminOnly, domainHunter.importZone);
   router.get("/domain-hunter/candidates", adminOnly, domainCandidates.list);
   router.get("/domain-hunter/grails", adminOnly, domainGrails.list);
-  const scanResponse = (action) => asyncHandler(async (_req, res) => {
-    const data = await daos.keywordScan[action]();
+  const scanResponse = (scan, action) => asyncHandler(async (_req, res) => {
+    const data = await scan[action]();
     res.set("Cache-Control", "no-store").json({ data });
   });
-  router.route("/domain-hunter/keyword-scan").get(adminOnly, scanResponse("status")).post(adminOnly, scanResponse("start"));
-  router.post("/domain-hunter/keyword-scan/pause", adminOnly, scanResponse("pause"));
+  router.route("/domain-hunter/keyword-scan").get(adminOnly, scanResponse(daos.keywordScan, "status")).post(adminOnly, scanResponse(daos.keywordScan, "start"));
+  router.post("/domain-hunter/keyword-scan/pause", adminOnly, scanResponse(daos.keywordScan, "pause"));
+  const germanDictionary = createGermanDictionaryController(daos);
+  router.get("/domain-hunter/german-dictionary", adminOnly, germanDictionary.list);
+  router.route("/domain-hunter/german-dictionary/scan")
+    .get(adminOnly, scanResponse(daos.germanDictionaryScan, "status"))
+    .post(adminOnly, scanResponse(daos.germanDictionaryScan, "start"));
+  router.post("/domain-hunter/german-dictionary/scan/pause", adminOnly, scanResponse(daos.germanDictionaryScan, "pause"));
   router.get("/domain-hunter/keywords", adminOnly, domainKeywords.list);
   router.get("/domain-hunter/available", adminOnly, domainHunter.available);
   router.post("/domain-hunter/check", adminOnly, createRateLimiter({ windowMs: 60_000, max: 8 }), domainHunter.check);

@@ -8,6 +8,9 @@ import { DomainHunterDAO } from "./domain-hunter.dao.js";
 import { DomainAvailabilityDAO } from "./domain-availability.dao.js";
 import { DomainIndustriesDAO } from "./domain-industries.dao.js";
 import { KeywordScan } from "../lib/keyword-scan.js";
+import { GermanDictionaryScan } from "../lib/german-dictionary-scan.js";
+import { germanDictionary } from "../lib/german-dictionary.js";
+import { RegistryPacer } from "../lib/registry-pacer.js";
 import { keywordDomains } from "../lib/domain-keywords.js";
 
 export async function connectDatabase(config) {
@@ -24,6 +27,10 @@ export async function connectDatabase(config) {
     passwordHash: await hashPassword(config.adminPassword),
   });
   daos.domainHunter = new DomainHunterDAO(db);
-  daos.keywordScan = new KeywordScan({ db, domainAvailability: daos.domainAvailability, domains: keywordDomains });
+  daos.registryPacer = new RegistryPacer(db);
+  const scanOptions = { db, domainAvailability: daos.domainAvailability, registryPacer: daos.registryPacer };
+  daos.keywordScan = new KeywordScan({ ...scanOptions, domains: keywordDomains });
+  daos.germanDictionaryScan = new GermanDictionaryScan({ ...scanOptions, dictionary: germanDictionary });
+  await daos.germanDictionaryScan.createIndexes();
   return { client, daos };
 }
